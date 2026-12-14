@@ -48,6 +48,7 @@ select,input[type=text]{padding:7px 10px;border:1px solid #d8c9a8;border-radius:
 .scroll{max-height:560px;overflow:auto}
 .totrow td{font-weight:800;background:var(--cream)!important}
 .subrow td{font-weight:700;background:#fdf6e3!important;color:#6b543a}
+.grprow td{font-weight:800;background:#f3e3c3!important;color:#5a3f14;text-align:left!important;letter-spacing:.5px}
 .warnc{color:#8a6d1a;font-weight:700}
 canvas{max-height:340px}
 footer{text-align:center;font-size:11px;color:#9a8a70;padding:18px}
@@ -77,13 +78,13 @@ html.locked body{display:none}
 <div class="card"><h3 id="invTitle">產品庫存總表</h3><div class="scroll"><table id="invT"></table></div></div>
 </div>
 <div class="panel" id="p-ship">
-<div class="note">來源：雲端「梅酒庫存」流水帳，<b>2025 年涵蓋完整 1–12 月</b>、2026 年至最新紀錄；出貨含辦公室進貨、酒展、客戶直送、長盛自購、代工出貨等所有出庫。圖表與矩陣<b>依年度分開</b>（年份選單切換），矩陣依<b>該年度出貨量高→低</b>排序。</div>
+<div class="note">來源：雲端「梅酒庫存」流水帳，<b>2025 年涵蓋完整 1–12 月</b>、2026 年至最新紀錄；出貨含辦公室進貨、酒展、客戶直送、長盛自購、代工出貨等所有出庫。圖表與矩陣<b>依年度分開</b>（年份選單切換），矩陣<b>依容量分 700ml／250ml／300ml 三類</b>，各類內依該年度出貨量高→低排序，並列出各類小計與佔總出貨比例。</div>
 <div class="card"><h3 id="shipChartTitle">每月出貨趨勢（瓶）</h3>
 <div class="filters"><select id="shipYear"><option value="2026" selected>2026年</option><option value="2025">2025年</option></select><select id="shipProd"><option value="">全部品項</option></select></div>
 <canvas id="shipChart"></canvas></div>
 <div class="card"><h3 id="shipSpecTitle">容量別每月出貨統計（瓶）</h3><div class="scroll"><table id="shipSpecT"></table></div></div>
 <div class="card"><h3 id="shipTTitle">每月出貨統計矩陣</h3>
-<div class="filters"><select id="shipYear2"><option value="2026" selected>2026年</option><option value="2025">2025年</option></select></div>
+<div class="filters"><select id="shipYear2"><option value="2026" selected>2026年</option><option value="2025">2025年</option></select><select id="shipSpec"><option value="">全部容量（分類顯示）</option><option value="700ml">只看 700ml</option><option value="250ml">只看 250ml</option><option value="300ml">只看 300ml</option></select></div>
 <div class="scroll"><table id="shipT"></table></div></div>
 </div>
 <div class="panel" id="p-det">
@@ -201,8 +202,17 @@ const MLBL=[...Array(12)].map((_,i)=>(i+1)+"月");
 function levMatrix(year,type,prodFilter){
  const M={};
  LEV.forEach(e=>{if(e.y!==year||e.t!==type)return;if(prodFilter&&e.p!==prodFilter)return;
-  const k=e.p+"||"+e.s;M[k]=M[k]||Array(12).fill(0);M[k][e.m-1]+=e.q;});
+  const k=e.p+"||"+e.s;M[k]=M[k]||Array(12).fill(0);M[k][(+e.m)-1]+=(+e.q||0);});
  return M;}
+// 依容量分類：回傳 [{s, rows(高→低), sum[12], tot}]
+const SPEC_ORD=["700ml","250ml","300ml"];
+function groupBySpec(M){
+ const rows=Object.keys(M).map(k=>{const [p,s]=k.split("||");return {p,s,arr:M[k],tot:M[k].reduce((a,b)=>a+b,0)};});
+ const specs=[...new Set(rows.map(r=>r.s))].sort((a,b)=>(SPEC_ORD.indexOf(a)<0?99:SPEC_ORD.indexOf(a))-(SPEC_ORD.indexOf(b)<0?99:SPEC_ORD.indexOf(b)));
+ return specs.map(s=>{const rs=rows.filter(r=>r.s===s).sort((a,b)=>b.tot-a.tot);
+  const sum=Array(12).fill(0);rs.forEach(r=>r.arr.forEach((v,i)=>sum[i]+=v));
+  return {s,rows:rs,sum,tot:sum.reduce((a,b)=>a+b,0)};});}
+const pct=(a,b)=>b?(a/b*100).toFixed(1)+"%":"-";
 function renderInv(){
  const tot={net24:0,o25:0,x25:0,open:0,o26:0,x26:0,cur:0};
  let h='<tr><th>品項</th><th>規格</th><th>2024結轉</th><th>2025叫貨<br>(1–12月)</th><th>2025出貨<br>(1–12月)</th><th>期初庫存(2026/1/1)</th><th>2026叫貨</th><th>2026出貨</th><th>最新庫存<br>('+LS.date+')</th></tr>';
@@ -293,20 +303,18 @@ function renderShip(){
  sc=new Chart(shipChart,{type:"bar",data:{labels:MLBL,datasets:dsets},
   options:{responsive:true,scales:{x:{stacked:true},y:{stacked:true}},plugins:{legend:{position:"bottom"}}}});
  document.getElementById("shipChartTitle").textContent=`每月出貨趨勢（瓶）｜${yr}年`;
- document.getElementById("shipTTitle").textContent=`每月出貨統計矩陣｜${yr}年（出貨量高→低）`;
- const rows=Object.keys(M).map(k=>{const [p,s]=k.split("||");return {p,s,arr:M[k],tot:M[k].reduce((a,b)=>a+b,0)};});
- rows.sort((a,b)=>b.tot-a.tot);
- let g='<tr><th>品項</th><th>規格</th>'+MLBL.map(m=>`<th>${m}</th>`).join("")+`<th>${yr}合計</th></tr>`;
- rows.forEach(r=>{g+=`<tr><td>${r.p}</td><td>${r.s}</td>${r.arr.map(v=>`<td>${v?fmt(v):"-"}</td>`).join("")}<td><b>${fmt(r.tot)}</b></td></tr>`;});
- const ct=MLBL.map((_,i)=>rows.reduce((a,r)=>a+r.arr[i],0));
- // 規格小計列（700/250/300ml）
- const SPO=["700ml","250ml","300ml"];
- const smk={},scn={};
- rows.forEach(r=>{const a=smk[r.s]||(smk[r.s]=Array(12).fill(0));r.arr.forEach((v,i)=>a[i]+=v);scn[r.s]=(scn[r.s]||0)+1;});
- SPO.concat(Object.keys(smk).filter(s=>!SPO.includes(s))).filter(s=>smk[s]).forEach(s=>{
-  const a=smk[s];
-  g+=`<tr class="subrow"><td>${s} 小計</td><td>${scn[s]} 項</td>${a.map(v=>`<td>${v?fmt(v):"-"}</td>`).join("")}<td>${fmt(a.reduce((x,y)=>x+y,0))}</td></tr>`;});
- g+=`<tr class="totrow"><td>總計</td><td>${rows.length} 項</td>${ct.map(v=>`<td>${fmt(v)}</td>`).join("")}<td>${fmt(ct.reduce((a,b)=>a+b,0))}</td></tr>`;
+ const spF=shipSpec.value;
+ document.getElementById("shipTTitle").textContent=`每月出貨統計矩陣｜${yr}年（依容量分類，類內出貨量高→低）`;
+ const G=groupBySpec(M).filter(x=>!spF||x.s===spF);
+ const all=G.reduce((a,x)=>a+x.tot,0), nItem=G.reduce((a,x)=>a+x.rows.length,0);
+ const ct=MLBL.map((_,i)=>G.reduce((a,x)=>a+x.sum[i],0));
+ const td=v=>`<td>${v?fmt(v):"-"}</td>`;
+ let g='<tr><th>品項</th><th>規格</th>'+MLBL.map(m=>`<th>${m}</th>`).join("")+`<th>${yr}合計</th><th>類內佔比</th></tr>`;
+ G.forEach(x=>{
+  g+=`<tr class="grprow"><td colspan="${MLBL.length+4}">■ ${x.s} 類｜${x.rows.length} 項｜${yr} 年出貨 ${fmt(x.tot)} 瓶（佔總出貨 ${pct(x.tot,all)}）</td></tr>`;
+  x.rows.forEach(r=>{g+=`<tr><td>${r.p}</td><td>${r.s}</td>${r.arr.map(td).join("")}<td><b>${fmt(r.tot)}</b></td><td>${pct(r.tot,x.tot)}</td></tr>`;});
+  g+=`<tr class="subrow"><td>${x.s} 小計</td><td>${x.rows.length} 項</td>${x.sum.map(td).join("")}<td>${fmt(x.tot)}</td><td>${pct(x.tot,all)}</td></tr>`;});
+ g+=`<tr class="totrow"><td>${spF?spF+" 總計":"總計"}</td><td>${nItem} 項</td>${ct.map(v=>`<td>${fmt(v)}</td>`).join("")}<td>${fmt(all)}</td><td>${all?"100%":"-"}</td></tr>`;
  document.getElementById("shipT").innerHTML=g;
  // 容量別每月出貨
  const SPORD2=["700ml","250ml","300ml"];
@@ -426,6 +434,7 @@ function renderAll(){renderInv();initFilters();renderShip();renderDet();renderOr
 shipYear.onchange=()=>{shipYear2.value=shipYear.value;renderShip();};
 shipYear2.onchange=()=>{shipYear.value=shipYear2.value;renderShip();};
 shipProd.onchange=renderShip;
+shipSpec.onchange=renderShip;
 [fYear,fMonth,fProd,fDst].forEach(e=>e.onchange=renderDet);fQ.oninput=renderDet;
 ordYear.onchange=renderOrdChart;oYear.onchange=renderOrd;
 function exportXLS(){
@@ -441,14 +450,13 @@ function exportXLS(){
  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a1),"庫存總表");
  [[2026,"O","每月出貨2026"],[2025,"O","每月出貨2025"],[2026,"I","每月叫貨2026"],[2025,"I","每月叫貨2025"]].forEach(([yr,tp,name])=>{
   const M=levMatrix(yr,tp,null);
-  const rows=Object.keys(M).map(k=>{const [p,s]=k.split("||");return {p,s,arr:M[k],tot:M[k].reduce((a,b)=>a+b,0)};}).sort((a,b)=>b.tot-a.tot);
-  const a2=[["品項","規格",...MLBL,yr+"合計"]];
-  rows.forEach(r=>a2.push([r.p,r.s,...r.arr,r.tot]));
-  const SPX2=["700ml","250ml","300ml"],sx2={},sc2={};
-  rows.forEach(r=>{const a=sx2[r.s]||(sx2[r.s]=Array(12).fill(0));r.arr.forEach((v,i)=>a[i]+=v);sc2[r.s]=(sc2[r.s]||0)+1;});
-  SPX2.concat(Object.keys(sx2).filter(s=>!SPX2.includes(s))).filter(s=>sx2[s]).forEach(s=>{
-   a2.push([s+" 小計",sc2[s]+" 項",...sx2[s],sx2[s].reduce((x,y)=>x+y,0)]);});
-  a2.push(["總計",rows.length+" 項",...MLBL.map((_,i)=>rows.reduce((a,r)=>a+r.arr[i],0)),rows.reduce((a,r)=>a+r.tot,0)]);
+  const G=groupBySpec(M), all=G.reduce((a,x)=>a+x.tot,0);
+  const a2=[["品項","規格",...MLBL,yr+"合計","類內佔比"]];
+  G.forEach(x=>{
+   a2.push(["■ "+x.s+" 類",x.rows.length+" 項"]);
+   x.rows.forEach(r=>a2.push([r.p,r.s,...r.arr,r.tot,pct(r.tot,x.tot)]));
+   a2.push([x.s+" 小計",x.rows.length+" 項",...x.sum,x.tot,"佔總計 "+pct(x.tot,all)]);});
+  a2.push(["總計",G.reduce((a,x)=>a+x.rows.length,0)+" 項",...MLBL.map((_,i)=>G.reduce((a,x)=>a+x.sum[i],0)),all,"100%"]);
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a2),name);
  });
  const a3=[["年份","月份","類型","出貨/叫貨類別","品項","規格","數量(瓶)"]];
